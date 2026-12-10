@@ -530,11 +530,14 @@ public static class Program
 
         if (schemaViolations.Count > 0)
         {
-            Console.WriteLine();
-            Console.WriteLine(Messages.SchemaViolationsHeader);
+            // Plain-text violations go to stdout only for the console format; other formats keep stdout machine-parseable.
+            var isConsole = string.IsNullOrWhiteSpace(options.Format) || options.Format == DefaultFormat;
+            var violationOutput = isConsole ? Console.Out : Console.Error;
+            violationOutput.WriteLine();
+            violationOutput.WriteLine(Messages.SchemaViolationsHeader);
             foreach (var v in schemaViolations)
             {
-                Console.WriteLine($"- {v.Key}: {v.Message}");
+                violationOutput.WriteLine($"- {v.Key}: {v.Message}");
             }
         }
     }

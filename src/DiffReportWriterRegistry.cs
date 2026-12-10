@@ -64,23 +64,7 @@ public static class DiffReportWriterRegistry
         });
         RegisterFormat("summary-json", (writer, result, schemaViolations, noColor) =>
         {
-            var summary = new
-            {
-                added = result.Entries
-                    .Where(e => e.Kind == DiffKind.Added)
-                    .Select(e => e.Key)
-                    .ToArray(),
-                removed = result.Entries
-                    .Where(e => e.Kind == DiffKind.Removed)
-                    .Select(e => e.Key)
-                    .ToArray(),
-                changed = result.Entries
-                    .Where(e => e.Kind == DiffKind.Changed)
-                    .Select(e => e.Key)
-                    .ToArray()
-            };
-            var json = System.Text.Json.JsonSerializer.Serialize(summary);
-            Console.WriteLine(json);
+            Console.WriteLine(writer.ToJson(result));
         });
     }
 
