@@ -283,27 +283,36 @@ namespace AppsettingsDiff
 
             var violations = new List<SchemaViolation>();
 
-            // Check for missing required keys
-            foreach (var key in schema.RequiredKeys)
+            // Check each required key and each hinted key once, whether or not it is required.
+            foreach (var key in schema.RequiredKeys.Concat(schema.TypeHints.Keys).Distinct(StringComparer.Ordinal))
             {
-                if (!config.ContainsKey(key))
+                var isRequired = schema.RequiredKeys.Contains(key);
+                schema.TypeHints.TryGetValue(key, out var typeHint);
+                var normalizedHint = typeHint?.Trim().ToLowerInvariant();
+
+                // A flattened array has no value of its own, only indexed element keys.
+                var isPresent = config.ContainsKey(key) || (normalizedHint == "array" && HasArrayElements(config, key));
+                if (!isPresent)
                 {
-                    violations.Add(new SchemaViolation
+                    if (isRequired)
                     {
-                        KeyPath = new ConfigPath(key),
-                        Message = Messages.RequiredKeyMissing(key),
-                        IsMissing = true
-                    });
+                        violations.Add(new SchemaViolation
+                        {
+                            KeyPath = new ConfigPath(key),
+                            Message = Messages.RequiredKeyMissing(key),
+                            IsMissing = true
+                        });
+                    }
                     continue;
                 }
 
-                if (schema.TypeHints.TryGetValue(key, out var typeHint))
+                if (normalizedHint != null)
                 {
-                    var value = config[key];
+                    var value = config.GetValueOrDefault(key, string.Empty);
                     var isValid = true;
                     string errorMessage = "";
 
-                    switch (typeHint.Trim().ToLowerInvariant())
+                    switch (normalizedHint)
                     {
                         case "string":
                             break;
@@ -326,6 +335,20 @@ namespace AppsettingsDiff
                             {
                                 isValid = false;
                                 errorMessage = Messages.ValueMustBeDouble;
+                            }
+                            break;
+                        case "number":
+                            if (!double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out _))
+                            {
+                                isValid = false;
+                                errorMessage = Messages.ValueMustBeNumber;
+                            }
+                            break;
+                        case "array":
+                            if (!HasArrayElements(config, key))
+                            {
+                                isValid = false;
+                                errorMessage = Messages.ValueMustBeArray;
                             }
                             break;
                         case "datetime":
@@ -352,7 +375,7 @@ namespace AppsettingsDiff
                             break;
                         default:
                             isValid = false;
-                            errorMessage = Messages.UnknownTypeHint(typeHint);
+                            errorMessage = Messages.UnknownTypeHint(typeHint!);
                             break;
                     }
 
@@ -445,6 +468,31 @@ namespace AppsettingsDiff
 
             var lowerValue = value.ToLowerInvariant();
             return lowerValue.Contains("password=") || lowerValue.Contains("pwd=");
+        }
+
+        /// <summary>
+        /// Determines whether a flattened configuration contains indexed elements of the given array key
+        /// (for example <c>Hosts:0</c> or <c>Hosts:1:Name</c> for <c>Hosts</c>).
+        /// </summary>
+        /// <param name="config">The flattened configuration to search.</param>
+        /// <param name="key">The array key, without an index segment.</param>
+        /// <returns><see langword="true"/> if at least one key starts with <c>key:</c> followed by a numeric segment; otherwise <see langword="false"/>.</returns>
+        private static bool HasArrayElements(Dictionary<string, string> config, string key)
+        {
+            var prefix = key + ":";
+            foreach (var configKey in config.Keys)
+            {
+                if (!configKey.StartsWith(prefix, StringComparison.Ordinal))
+                    continue;
+
+                var rest = configKey[prefix.Length..];
+                var end = rest.IndexOf(':');
+                var index = end < 0 ? rest : rest[..end];
+                if (index.Length > 0 && index.All(char.IsAsciiDigit))
+                    return true;
+            }
+
+            return false;
         }
     }
 

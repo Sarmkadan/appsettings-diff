@@ -8,6 +8,8 @@ public static class Messages
     public const string ValueMustBeInteger = "Value must be a valid integer";
     public const string ValueMustBeBoolean = "Value must be a valid boolean";
     public const string ValueMustBeDouble = "Value must be a valid double";
+    public const string ValueMustBeNumber = "Value must be a valid number";
+    public const string ValueMustBeArray = "Value must be an array with at least one indexed element";
     public const string ValueMustBeDateTime = "Value must be a valid DateTime";
     public const string ValueMustBeUrl = "Value must be a valid URL";
     public const string ValueMustBeGuid = "Value must be a valid GUID";

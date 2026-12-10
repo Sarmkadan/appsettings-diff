@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
 using Xunit;
 
 namespace AppsettingsDiff
@@ -511,10 +513,10 @@ namespace AppsettingsDiff
 
             // Assert - We get missing key violation (requiredButMissingKey not in config)
             // and unknown key violation (unknownKey not in schema)
-            // Type violation for invalidInt is NOT reported because it's not in RequiredKeys
+            // and a type violation for invalidInt (hinted keys are checked)
             Assert.Contains(violations, v => v.IsMissing && v.Key == "requiredButMissingKey");
             Assert.Contains(violations, v => v.IsUnknown && v.Key == "unknownKey");
-            Assert.DoesNotContain(violations, v => v.Key == "invalidInt");
+            Assert.Contains(violations, v => !v.IsMissing && v.Key == "invalidInt" && v.Message == Messages.ValueMustBeInteger);
         }
 
         [Fact]
@@ -601,6 +603,138 @@ namespace AppsettingsDiff
             Assert.Equal("unknownTypeKey", unknownViolation.Key);
             Assert.True(unknownViolation.IsUnknown);
             Assert.False(unknownViolation.IsMissing);
+        }
+
+        [Fact]
+        public void Validate_InferredSchemaRoundTrip_FlattenedDocumentHasNoTypeOrMissingViolations()
+        {
+            // Arrange
+            using var doc = JsonDocument.Parse("""
+                {
+                  "Port": 8080,
+                  "Timeout": 2.5,
+                  "Enabled": true,
+                  "Endpoint": "https://example.com/api",
+                  "ClientId": "550e8400-e29b-41d4-a716-446655440000",
+                  "Hosts": [ "a.example.com", "b.example.com" ]
+                }
+                """);
+            var config = new Dictionary<string, string>(StringComparer.Ordinal);
+            FlattenWithColons(doc.RootElement, "", config);
+
+            var schemaPath = Path.GetTempFileName();
+            try
+            {
+                ConfigSchema.InferFrom(doc).SaveToJson(schemaPath);
+                var schema = ConfigSchema.LoadFromJson(schemaPath);
+
+                // Act
+                var violations = _validator.Validate(config, schema);
+
+                // Assert
+                Assert.DoesNotContain(violations, v => v.IsMissing);
+                Assert.DoesNotContain(violations, v => !v.IsUnknown);
+            }
+            finally
+            {
+                File.Delete(schemaPath);
+            }
+        }
+
+        [Fact]
+        public void Validate_OptionalHintedKey_WithInvalidValue_ProducesTypeViolation()
+        {
+            // Arrange
+            var config = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["retries"] = "many"
+            };
+
+            var schema = new ConfigSchema
+            {
+                RequiredKeys = new List<string>(),
+                TypeHints = new Dictionary<string, string> { ["retries"] = "int" }
+            };
+
+            // Act
+            var violations = _validator.Validate(config, schema);
+
+            // Assert
+            var typeViolation = Assert.Single(violations);
+            Assert.Equal("retries", typeViolation.Key);
+            Assert.Equal(Messages.ValueMustBeInteger, typeViolation.Message);
+            Assert.False(typeViolation.IsMissing);
+        }
+
+        [Fact]
+        public void Validate_OptionalHintedKey_WhenAbsent_ProducesNoViolation()
+        {
+            // Arrange
+            var config = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            var schema = new ConfigSchema
+            {
+                RequiredKeys = new List<string>(),
+                TypeHints = new Dictionary<string, string> { ["retries"] = "int" }
+            };
+
+            // Act
+            var violations = _validator.Validate(config, schema);
+
+            // Assert
+            Assert.Empty(violations);
+        }
+
+        [Fact]
+        public void Validate_UnknownTypeHint_OnPresentKey_ProducesUnknownTypeHintViolation()
+        {
+            // Arrange
+            var config = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["mode"] = "fast"
+            };
+
+            var schema = new ConfigSchema
+            {
+                RequiredKeys = new List<string>(),
+                TypeHints = new Dictionary<string, string> { ["mode"] = "widget" }
+            };
+
+            // Act
+            var violations = _validator.Validate(config, schema);
+
+            // Assert
+            var typeViolation = Assert.Single(violations);
+            Assert.Equal("mode", typeViolation.Key);
+            Assert.Equal(Messages.UnknownTypeHint("widget"), typeViolation.Message);
+            Assert.False(typeViolation.IsMissing);
+        }
+
+        /// <summary>
+        /// Flattens a JSON element using the <c>:</c> separator and <c>:index</c> array segments that <see cref="ConfigSchema.InferFrom(JsonDocument, SensitiveKeyDetector?)"/> uses.
+        /// </summary>
+        private static void FlattenWithColons(JsonElement element, string prefix, Dictionary<string, string> values)
+        {
+            switch (element.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    foreach (var property in element.EnumerateObject())
+                        FlattenWithColons(property.Value, Join(prefix, property.Name), values);
+                    break;
+                case JsonValueKind.Array:
+                    var index = 0;
+                    foreach (var item in element.EnumerateArray())
+                        FlattenWithColons(item, Join(prefix, index++.ToString(System.Globalization.CultureInfo.InvariantCulture)), values);
+                    break;
+                case JsonValueKind.String:
+                    values[prefix] = element.GetString()!;
+                    break;
+                default:
+                    values[prefix] = element.GetRawText();
+                    break;
+            }
+
+            static string Join(string prefix, string segment) => prefix.Length == 0 ? segment : prefix + ":" + segment;
         }
     }
 }
