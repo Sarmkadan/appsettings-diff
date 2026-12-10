@@ -7,9 +7,9 @@ namespace AppsettingsDiff;
 /// Generates JSON Patch (RFC 6902) representations of diffs.
 /// Each difference is converted to a JSON Patch operation:
 /// - Added keys become "add" operations
-/// - Removed keys become "remove" operations
-/// - Changed keys become "replace" operations
-/// - TypeChanged keys become "replace" operations with type information in a custom property
+/// - Removed keys become "remove" operations with no "value" member
+/// - Changed and TypeChanged keys become "replace" operations carrying the new value
+/// Values that are valid JSON numbers or booleans are written as such; all others as strings.
 /// Sensitive values are redacted unless <c>showSecrets</c> is true.
 /// </summary>
 public sealed class JsonPatchDiffReportWriter : DiffReportWriterBase
@@ -60,9 +60,9 @@ public sealed class JsonPatchDiffReportWriter : DiffReportWriterBase
     /// Generates a JSON Patch (RFC 6902) representation of the diff.
     /// Each difference is converted to a JSON Patch operation:
     /// - Added keys become "add" operations
-    /// - Removed keys become "remove" operations
-    /// - Changed keys become "replace" operations
-    /// - TypeChanged keys become "replace" operations with type information in a custom property
+    /// - Removed keys become "remove" operations with no "value" member
+    /// - Changed and TypeChanged keys become "replace" operations carrying the new value
+    /// Values that are valid JSON numbers or booleans are written as such; all others as strings.
     /// Sensitive values are redacted unless <c>showSecrets</c> is true.
     /// </summary>
     /// <param name="result">The diff result to convert.</param>
@@ -73,62 +73,6 @@ public sealed class JsonPatchDiffReportWriter : DiffReportWriterBase
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(writer);
 
-        using var stream = new Utf8TextWriterStream(writer);
-        var jsonOptions = new JsonWriterOptions { Indented = true };
-        using var jsonWriter = new Utf8JsonWriter(stream, jsonOptions);
-
-        jsonWriter.WriteStartArray();
-
-        var entriesSinceFlush = 0;
-        foreach (var entry in result.Entries)
-        {
-            var path = JsonPatchOperation.FromConfigKey(entry.Key);
-            if (!IsValidPath(path))
-            {
-                throw new ArgumentException("Invalid path", nameof(entry.Key));
-            }
-
-            var value = Redact(
-                entry.Kind == DiffKind.Removed ? entry.OldValue : entry.NewValue,
-                entry.IsSensitive);
-
-            var op = entry.Kind switch
-            {
-                DiffKind.Added => "add",
-                DiffKind.Removed => "remove",
-                DiffKind.Changed => "replace",
-                DiffKind.TypeChanged => "replace",
-                _ => "replace"
-            };
-
-            // Add type information for TypeChanged entries
-            if (entry.Kind == DiffKind.TypeChanged && entry.OldType != null && entry.NewType != null)
-            {
-                value = $"[TYPE_CHANGED: {entry.OldType}→{entry.NewType}] {value}";
-            }
-
-            jsonWriter.WriteStartObject();
-            jsonWriter.WriteString("op", op);
-            jsonWriter.WriteString("path", path);
-            jsonWriter.WriteString("value", value);
-            jsonWriter.WriteEndObject();
-
-            // Flush the underlying buffer periodically so memory use for very large diffs
-            // stays bounded instead of growing with the full patch size before a single
-            // flush at the very end.
-            if (++entriesSinceFlush >= 512)
-            {
-                jsonWriter.Flush();
-                entriesSinceFlush = 0;
-            }
-        }
-
-        jsonWriter.WriteEndArray();
-    }
-
-    private static bool IsValidPath(string path)
-    {
-        // Simple validation for now, can be improved based on specific requirements
-        return !string.IsNullOrWhiteSpace(path) && path.StartsWith("/");
+        JsonPatchWriter.Write(result, writer, Redact);
     }
 }

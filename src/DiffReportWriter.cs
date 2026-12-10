@@ -159,60 +159,9 @@ public sealed class DiffReportWriter : DiffReportWriterBase
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(writer);
 
-        using var stream = new Utf8TextWriterStream(writer);
-        var jsonOptions = new JsonWriterOptions { Indented = true };
-        using var jsonWriter = new Utf8JsonWriter(stream, jsonOptions);
-
-        jsonWriter.WriteStartArray();
-
-        var entriesSinceFlush = 0;
-        foreach (var entry in result.Entries)
-        {
-            var path = JsonPatchOperation.FromConfigKey(entry.Key);
-            if (!IsValidPath(path))
-            {
-                throw new ArgumentException("Invalid path", nameof(entry.Key));
-            }
-
-            var value = Redact(
-                entry.Kind == DiffKind.Removed ? entry.OldValue : entry.NewValue,
-                entry.IsSensitive);
-
-            var op = entry.Kind switch
-            {
-                DiffKind.Added => "add",
-                DiffKind.Removed => "remove",
-                DiffKind.Changed => "replace",
-                DiffKind.TypeChanged => "replace",
-                _ => "replace"
-            };
-
-            // Add type information for TypeChanged entries
-            if (entry.Kind == DiffKind.TypeChanged && entry.OldType != null && entry.NewType != null)
-            {
-                value = $"[TYPE_CHANGED: {entry.OldType}→{entry.NewType}] {value}";
-            }
-
-            jsonWriter.WriteStartObject();
-            jsonWriter.WriteString("op", op);
-            jsonWriter.WriteString("path", path);
-            jsonWriter.WriteString("value", value);
-            jsonWriter.WriteEndObject();
-
-            // Flush the underlying buffer periodically so memory use for very large diffs
-            // stays bounded instead of growing with the full patch size before a single
-            // flush at the very end.
-            if (++entriesSinceFlush >= 512)
-            {
-                jsonWriter.Flush();
-                entriesSinceFlush = 0;
-            }
-        }
-
-        jsonWriter.WriteEndArray();
+        JsonPatchWriter.Write(result, writer, Redact);
     }
 
-    // Helper methods copied from existing writers to avoid duplication
     private static string Truncate(string text, int maxLength)
     {
         if (text.Length <= maxLength) return text;
@@ -237,11 +186,5 @@ public sealed class DiffReportWriter : DiffReportWriterBase
         return System.Net.WebUtility.HtmlEncode(text)
             .Replace(" ", "&nbsp;")
             .Replace("\t", "&nbsp;&nbsp;&nbsp;&nbsp;");
-    }
-
-    private bool IsValidPath(string path)
-    {
-        // Simple validation for now, can be improved based on specific requirements
-        return !string.IsNullOrWhiteSpace(path) && path.StartsWith("/");
     }
 }

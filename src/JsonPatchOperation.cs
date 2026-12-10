@@ -24,6 +24,7 @@ public sealed class JsonPatchOperation
     /// The value to add, replace, or test. Omitted for "remove" operations.
     /// </summary>
     [JsonPropertyName("value")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Value { get; set; }
 
     /// <summary>
@@ -31,6 +32,7 @@ public sealed class JsonPatchOperation
     /// Omitted for other operation types.
     /// </summary>
     [JsonPropertyName("from")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? From { get; set; }
 
     /// <summary>
