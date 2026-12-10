@@ -39,7 +39,7 @@ namespace AppsettingsDiff
 
         /// <summary>
         /// Parses a YAML configuration string into a dictionary.
-        /// Nested mappings are flattened to "Section:Key" paths and list items to "Key[index]".
+        /// Nested mappings are flattened to "Section:Key" paths and list items to "Key:index" (zero-based).
         /// </summary>
         /// <param name="yamlContent">The YAML configuration string.</param>
         /// <returns>A dictionary representing the YAML configuration.</returns>
@@ -55,7 +55,7 @@ namespace AppsettingsDiff
 
         /// <summary>
         /// Parses a YAML configuration from the specified TextReader.
-        /// Nested mappings are flattened to "Section:Key" paths and list items to "Key[index]".
+        /// Nested mappings are flattened to "Section:Key" paths and list items to "Key:index" (zero-based).
         /// </summary>
         /// <param name="reader">The TextReader to read the YAML configuration from.</param>
         /// <returns>A dictionary representing the YAML configuration.</returns>
@@ -68,16 +68,13 @@ namespace AppsettingsDiff
                 throw new ArgumentNullException(nameof(reader));
 
             var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var path = new List<string>();
-            int listIndex = -1;
-            var keysAtEachLevel = new Stack<HashSet<string>>();
-            keysAtEachLevel.Push(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            // frames[0] is the root; every later frame is a mapping key or a list item on the path to the current line.
+            var frames = new List<Frame> { new Frame(-1, string.Empty) };
 
             string line;
             while ((line = reader.ReadLine()) != null)
             {
                 // We have the line without the line ending (because ReadLine removes it).
-                // Now we process the line as in the original algorithm.
 
                 var trimmedLine = line.TrimEnd();
                 if (string.IsNullOrWhiteSpace(trimmedLine) || trimmedLine.TrimStart().StartsWith('#'))
@@ -88,59 +85,116 @@ namespace AppsettingsDiff
 
                 if (content == "-" || content.StartsWith("- ", StringComparison.Ordinal))
                 {
-                    // List item: may sit at the parent key's indent or one level deeper,
-                    // so keep the key at depth indent + 1 as the parent.
-                    if (path.Count > indent + 1)
-                        path.RemoveRange(indent + 1, path.Count - indent - 1);
-
-                    listIndex++;
-                    string parentKey = BuildKey(path);
-                    string key = $"{parentKey}[{listIndex}]";
-                    string value = NormalizeValue(content.Length > 1 ? content[1..].TrimStart() : string.Empty);
-
-                    RemoveSectionEntry(result, parentKey);
-                    result[key] = value;
-                    listIndex = -1;
+                    ProcessListItem(result, frames, content.Length > 1 ? content[1..].TrimStart() : string.Empty, indent, line);
                 }
                 else
                 {
-                    // Key-value pair: drop path segments that belong to deeper or sibling branches
-                    while (path.Count > indent)
-                    {
-                        path.RemoveAt(path.Count - 1);
-                        keysAtEachLevel.Pop();
-                    }
-
-                    int colonIndex = content.IndexOf(':');
-                    if (colonIndex == -1)
-                        throw new FormatException($"Invalid YAML line: {line}");
-
-                    string key = content.Substring(0, colonIndex).Trim();
-                    string value = NormalizeValue(content.Substring(colonIndex + 1).Trim());
-
-                    string fullKeyPath = BuildKey(path);
-                    string newKeyPath = fullKeyPath.Length == 0 ? key : $"{fullKeyPath}:{key}";
-
-                    // Check for duplicate key at the current level
-                    if (keysAtEachLevel.Peek().Contains(key))
-                    {
-                        Console.Error.WriteLine($"Warning: Duplicate key '{newKeyPath}' found. Last value will be used.");
-                    }
-                    else
-                    {
-                        keysAtEachLevel.Peek().Add(key);
-                    }
-
-                    RemoveSectionEntry(result, fullKeyPath);
-
-                    path.Add(key);
-                    result[BuildKey(path)] = value;
-                    listIndex = -1;
-                    keysAtEachLevel.Push(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                    ProcessKey(result, frames, content, indent, line);
                 }
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Handles a mapping line (<c>key: value</c>) at the given indentation level.
+        /// </summary>
+        /// <param name="result">The dictionary being populated.</param>
+        /// <param name="frames">The current path, outermost first; updated in place.</param>
+        /// <param name="content">The line content without leading whitespace.</param>
+        /// <param name="indent">The indentation level of the line.</param>
+        /// <param name="line">The original line, used in error messages.</param>
+        /// <exception cref="FormatException">Thrown if the line has no colon.</exception>
+        private static void ProcessKey(Dictionary<string, string> result, List<Frame> frames, string content, int indent, string line)
+        {
+            // Drop frames that belong to deeper or sibling branches.
+            PopFramesFrom(frames, 2 * indent);
+
+            int colonIndex = content.IndexOf(':');
+            if (colonIndex == -1)
+                throw new FormatException($"Invalid YAML line: {line}");
+
+            string key = content.Substring(0, colonIndex).Trim();
+            string value = NormalizeValue(content.Substring(colonIndex + 1).Trim());
+
+            string fullKeyPath = BuildKey(frames);
+            string newKeyPath = fullKeyPath.Length == 0 ? key : $"{fullKeyPath}:{key}";
+
+            // Check for duplicate key at the current level
+            var siblings = frames[^1].ChildKeys;
+            if (siblings.Contains(key))
+            {
+                Console.Error.WriteLine($"Warning: Duplicate key '{newKeyPath}' found. Last value will be used.");
+            }
+            else
+            {
+                siblings.Add(key);
+            }
+
+            RemoveSectionEntry(result, fullKeyPath);
+
+            frames.Add(new Frame(2 * indent, key));
+            result[BuildKey(frames)] = value;
+        }
+
+        /// <summary>
+        /// Handles a list item (<c>- value</c> or <c>- key: value</c>) at the given indentation level.
+        /// The item belongs to the nearest enclosing key, which may sit at the dash's indent or one level above it.
+        /// </summary>
+        /// <param name="result">The dictionary being populated.</param>
+        /// <param name="frames">The current path, outermost first; updated in place.</param>
+        /// <param name="rest">The text after the dash, with leading whitespace removed; may be empty.</param>
+        /// <param name="indent">The indentation level of the dash.</param>
+        /// <param name="line">The original line, used in error messages.</param>
+        private static void ProcessListItem(Dictionary<string, string> result, List<Frame> frames, string rest, int indent, string line)
+        {
+            // A list item sits between its owner's depth (2 * indent or 2 * (indent - 1)) and its content's depth.
+            int dashDepth = 2 * indent + 1;
+            PopFramesFrom(frames, dashDepth);
+
+            var owner = frames[^1];
+            string ownerKey = BuildKey(frames);
+            int index = owner.NextListIndex++;
+            string itemKey = ownerKey.Length == 0 ? $"{index}" : $"{ownerKey}:{index}";
+
+            RemoveSectionEntry(result, ownerKey);
+            frames.Add(new Frame(dashDepth, $"{index}"));
+
+            if (IsMappingEntry(rest))
+            {
+                // "- name: a" starts a mapping whose keys sit one level deeper than the dash.
+                ProcessKey(result, frames, rest, indent + 1, line);
+            }
+            else
+            {
+                result[itemKey] = NormalizeValue(rest);
+            }
+        }
+
+        /// <summary>
+        /// Determines whether the text after a list dash is a mapping entry (<c>key: value</c> or <c>key:</c>)
+        /// rather than a scalar.
+        /// </summary>
+        /// <param name="text">The text after the dash.</param>
+        /// <returns><see langword="true"/> if the text starts with an unquoted key followed by a colon; otherwise <see langword="false"/>.</returns>
+        private static bool IsMappingEntry(string text)
+        {
+            if (text.Length == 0 || text[0] is '"' or '\'' or '#')
+                return false;
+
+            int colonIndex = text.IndexOf(':');
+            return colonIndex > 0 && (colonIndex == text.Length - 1 || text[colonIndex + 1] == ' ');
+        }
+
+        /// <summary>
+        /// Removes frames at or below the given depth, keeping the root.
+        /// </summary>
+        /// <param name="frames">The current path; updated in place.</param>
+        /// <param name="depth">The smallest depth to remove.</param>
+        private static void PopFramesFrom(List<Frame> frames, int depth)
+        {
+            while (frames.Count > 1 && frames[^1].Depth >= depth)
+                frames.RemoveAt(frames.Count - 1);
         }
 
         /// <summary>
@@ -200,13 +254,50 @@ namespace AppsettingsDiff
         }
 
         /// <summary>
-        /// Builds a full key path from an ordered list of segments (outermost first).
+        /// Builds a full key path from the segments of the frames, skipping the root frame.
         /// </summary>
-        /// <param name="path">The key segments, outermost first.</param>
-        /// <returns>The full key path.</returns>
-        private static string BuildKey(List<string> path)
+        /// <param name="frames">The frames on the current path, outermost first, starting with the root.</param>
+        /// <returns>The full key path; empty when only the root is present.</returns>
+        private static string BuildKey(List<Frame> frames)
         {
-            return string.Join(":", path.Select(s => s.Replace(":", "\\:")));
+            return string.Join(":", frames.Skip(1).Select(f => f.Segment.Replace(":", "\\:")));
+        }
+
+        /// <summary>
+        /// One step on the path from the root to the current line.
+        /// </summary>
+        private sealed class Frame
+        {
+            /// <summary>
+            /// Initializes a frame. Mapping keys use <c>2 * indent</c>, list items use <c>2 * indent + 1</c>, and the root uses <c>-1</c>.
+            /// </summary>
+            /// <param name="depth">The depth used to decide which frames a later line replaces.</param>
+            /// <param name="segment">The key or zero-based list index this frame adds to the path.</param>
+            public Frame(int depth, string segment)
+            {
+                Depth = depth;
+                Segment = segment;
+            }
+
+            /// <summary>
+            /// Gets the depth used to decide which frames a later line replaces.
+            /// </summary>
+            public int Depth { get; }
+
+            /// <summary>
+            /// Gets the key or zero-based list index this frame adds to the path.
+            /// </summary>
+            public string Segment { get; }
+
+            /// <summary>
+            /// Gets or sets the index the next list item under this frame receives.
+            /// </summary>
+            public int NextListIndex { get; set; }
+
+            /// <summary>
+            /// Gets the keys already seen directly under this frame, used for duplicate detection.
+            /// </summary>
+            public HashSet<string> ChildKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
         }
     }
 }
