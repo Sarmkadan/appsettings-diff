@@ -228,4 +228,120 @@ public class ThreeWayMergerTests
         var conflict = Assert.Single(result.Conflicts);
         Assert.Equal("Outer", conflict.Key);
     }
+
+    /// <summary>
+    /// Tests that a scalar key added only on our side (absent from base and theirs) is taken into the merged result.
+    /// </summary>
+    [Fact]
+    public void Merge_ScalarAddedOnlyInOurs_TakesOurs()
+    {
+        var baseConfig = new Dictionary<string, string>();
+        var ours = new Dictionary<string, string> { ["Feature"] = "on" };
+        var theirs = new Dictionary<string, string>();
+
+        var result = ThreeWayMerger.Merge(baseConfig, ours, theirs);
+
+        Assert.Equal("on", result.Merged["Feature"]);
+        Assert.Empty(result.Conflicts);
+    }
+
+    /// <summary>
+    /// Tests that a scalar key added only on their side (absent from base and ours) is taken into the merged result.
+    /// </summary>
+    [Fact]
+    public void Merge_ScalarAddedOnlyInTheirs_TakesTheirs()
+    {
+        var baseConfig = new Dictionary<string, string>();
+        var ours = new Dictionary<string, string>();
+        var theirs = new Dictionary<string, string> { ["Feature"] = "on" };
+
+        var result = ThreeWayMerger.Merge(baseConfig, ours, theirs);
+
+        Assert.Equal("on", result.Merged["Feature"]);
+        Assert.Empty(result.Conflicts);
+    }
+
+    /// <summary>
+    /// Tests that a scalar deleted on our side, with their side unchanged, is removed from the merged result
+    /// without raising an exception or recording a conflict.
+    /// </summary>
+    [Fact]
+    public void Merge_ScalarDeletedInOursTheirsUnchanged_RemovesKey()
+    {
+        var baseConfig = new Dictionary<string, string> { ["Keep"] = "1", ["Temp"] = "t" };
+        var ours = new Dictionary<string, string> { ["Keep"] = "1" };
+        var theirs = new Dictionary<string, string> { ["Keep"] = "1", ["Temp"] = "t" };
+
+        var result = ThreeWayMerger.Merge(baseConfig, ours, theirs);
+
+        Assert.False(result.Merged.ContainsKey("Temp"));
+        Assert.Equal("1", result.Merged["Keep"]);
+        Assert.Empty(result.Conflicts);
+    }
+
+    /// <summary>
+    /// Tests that a scalar deleted on both sides is absent from the merged result without a conflict.
+    /// </summary>
+    [Fact]
+    public void Merge_ScalarDeletedOnBothSides_RemovesKeyWithoutConflict()
+    {
+        var baseConfig = new Dictionary<string, string> { ["Keep"] = "1", ["Temp"] = "t" };
+        var ours = new Dictionary<string, string> { ["Keep"] = "1" };
+        var theirs = new Dictionary<string, string> { ["Keep"] = "1" };
+
+        var result = ThreeWayMerger.Merge(baseConfig, ours, theirs);
+
+        Assert.False(result.Merged.ContainsKey("Temp"));
+        Assert.Equal("1", result.Merged["Keep"]);
+        Assert.Empty(result.Conflicts);
+    }
+
+    /// <summary>
+    /// Tests that a scalar deleted on our side but modified on their side is recorded as a conflict with a null
+    /// <see cref="MergeConflict.OurValue"/>, and that the strategy decides whether the key is kept with their value
+    /// or removed.
+    /// </summary>
+    [Theory]
+    [InlineData(ConflictResolutionStrategy.Manual, false, false)]
+    [InlineData(ConflictResolutionStrategy.PreferOurs, false, true)]
+    [InlineData(ConflictResolutionStrategy.PreferTheirs, true, true)]
+    public void Merge_ScalarDeletedInOursModifiedInTheirs_RecordsConflictWithNullOurValue(
+        ConflictResolutionStrategy strategy, bool expectKeyPresent, bool expectAutoResolved)
+    {
+        var baseConfig = new Dictionary<string, string> { ["Temp"] = "t" };
+        var ours = new Dictionary<string, string>();
+        var theirs = new Dictionary<string, string> { ["Temp"] = "u" };
+
+        var result = ThreeWayMerger.Merge(baseConfig, ours, theirs, strategy);
+
+        var conflict = Assert.Single(result.Conflicts);
+        Assert.Equal("Temp", conflict.Key);
+        Assert.Equal("t", conflict.BaseValue);
+        Assert.Null(conflict.OurValue);
+        Assert.Equal("u", conflict.TheirValue);
+        Assert.Equal(expectAutoResolved, conflict.AutoResolved);
+        Assert.Equal(expectKeyPresent, result.Merged.ContainsKey("Temp"));
+        if (expectKeyPresent)
+            Assert.Equal("u", result.Merged["Temp"]);
+    }
+
+    /// <summary>
+    /// Tests that a case-only change to an array element on our side is taken when their side leaves the array
+    /// unchanged, instead of being treated as unchanged and dropped in favour of their (identical-ignoring-case) slice.
+    /// </summary>
+    [Fact]
+    public void Merge_CaseOnlyArrayElementChangeOnOursWhileTheirsChangedElsewhere_TakesOursElement()
+    {
+        var baseConfig = Items("a", "b");
+        var ours = Items("A", "b");
+        var theirs = Items("a", "b");
+        theirs["Name"] = "theirs";
+
+        var result = ThreeWayMerger.Merge(baseConfig, ours, theirs);
+
+        Assert.Equal("A", result.Merged["Items:0"]);
+        Assert.Equal("b", result.Merged["Items:1"]);
+        Assert.Equal("theirs", result.Merged["Name"]);
+        Assert.Empty(result.Conflicts);
+    }
 }

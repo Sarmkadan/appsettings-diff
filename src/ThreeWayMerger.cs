@@ -176,25 +176,25 @@ public static class ThreeWayMerger
             // Determine the merge strategy based on the changes.
             // A null value means the key is absent on that side, so a null
             // winner keeps the key out of the merged dictionary (deletion).
-            if (TimingSafeComparer.FixedTimeEquals(baseValue, ourValue) && TimingSafeComparer.FixedTimeEquals(ourValue, theirValue))
+            if (ValueEquals(baseValue, ourValue) && ValueEquals(ourValue, theirValue))
             {
                 // All three are the same - no change
                 if (ourValue is not null)
                     merged[key] = ourValue;
             }
-            else if (TimingSafeComparer.FixedTimeEquals(baseValue, ourValue))
+            else if (ValueEquals(baseValue, ourValue))
             {
                 // Only theirs changed (modified, added or deleted) - take their side
                 if (theirValue is not null)
                     merged[key] = theirValue;
             }
-            else if (TimingSafeComparer.FixedTimeEquals(baseValue, theirValue))
+            else if (ValueEquals(baseValue, theirValue))
             {
                 // Only ours changed (modified, added or deleted) - take our side
                 if (ourValue is not null)
                     merged[key] = ourValue;
             }
-            else if (TimingSafeComparer.FixedTimeEquals(ourValue, theirValue))
+            else if (ValueEquals(ourValue, theirValue))
             {
                 // Both sides made the same change (including both deleting the key)
                 if (ourValue is not null)
@@ -384,14 +384,30 @@ public static class ThreeWayMerger
     }
 
     /// <summary>
+    /// Compares two scalar values from the merge inputs, where <c>null</c> means the key is absent on that side.
+    /// </summary>
+    /// <param name="a">The first value, or <c>null</c> if the key is absent.</param>
+    /// <param name="b">The second value, or <c>null</c> if the key is absent.</param>
+    /// <returns>
+    /// <c>true</c> if both values are absent, or both are present and ordinally equal; otherwise <c>false</c>.
+    /// </returns>
+    private static bool ValueEquals(string? a, string? b)
+    {
+        if (a is null || b is null)
+            return a is null && b is null;
+
+        return TimingSafeComparer.FixedTimeEquals(a, b, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Determines whether two array slices contain exactly the same set of key/value pairs.
     /// </summary>
     /// <param name="left">The first slice to compare.</param>
     /// <param name="right">The second slice to compare.</param>
-    /// <returns><c>true</c> if both slices have identical keys and values; otherwise <c>false</c>.</returns>
+    /// <returns><c>true</c> if both slices have identical keys and values (values compared ordinally, so case matters); otherwise <c>false</c>.</returns>
     private static bool SliceEquals(Dictionary<string, string> left, Dictionary<string, string> right) =>
         left.Count == right.Count &&
-        left.All(kv => right.TryGetValue(kv.Key, out var value) && TimingSafeComparer.FixedTimeEquals(kv.Value, value, StringComparison.OrdinalIgnoreCase));
+        left.All(kv => right.TryGetValue(kv.Key, out var value) && TimingSafeComparer.FixedTimeEquals(kv.Value, value, StringComparison.Ordinal));
 
     /// <summary>
     /// Writes every entry of an array slice into the merged dictionary.
