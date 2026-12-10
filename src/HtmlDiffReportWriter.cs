@@ -177,6 +177,43 @@ public sealed class HtmlDiffReportWriter : DiffReportWriterBase
     }
 
     /// <summary>
+    /// Asynchronously writes a self-contained HTML report to the supplied writer.
+    /// The report is rendered in memory with the same output as <see cref="WriteHtml(DiffResult, TextWriter)"/>,
+    /// then written and flushed using the asynchronous <see cref="TextWriter"/> APIs.
+    /// </summary>
+    /// <param name="result">The diff result to render.</param>
+    /// <param name="writer">The destination writer. It is flushed but not disposed.</param>
+    /// <param name="cancellationToken">Token that cancels the write before it starts or while the output is being written.</param>
+    /// <returns>A task that completes when the report has been written and flushed.</returns>
+    /// <exception cref="ArgumentNullException">Thrown if <paramref name="result"/> or <paramref name="writer"/> is <see langword="null"/>.</exception>
+    /// <exception cref="OperationCanceledException">Thrown if <paramref name="cancellationToken"/> is cancelled.</exception>
+    /// <exception cref="ReportWriteException">Thrown if an I/O error occurs while writing to <paramref name="writer"/>.</exception>
+    public async Task WriteAsync(DiffResult result, TextWriter writer, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(writer);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var buffer = new StringWriter();
+        WriteHtml(result, buffer);
+        var html = buffer.ToString().AsMemory();
+
+        try
+        {
+            await writer.WriteAsync(html, cancellationToken).ConfigureAwait(false);
+            await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException ex)
+        {
+            throw new ReportWriteException("Failed to write HTML report.", ex);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw new ReportWriteException("Failed to write HTML report.", ex);
+        }
+    }
+
+    /// <summary>
     /// Streams a JSON Patch (RFC 6902) representation of the diff directly to the supplied writer.
     /// </summary>
     /// <exception cref="NotSupportedException">Always thrown; use <see cref="JsonPatchDiffReportWriter"/> instead.</exception>
