@@ -168,13 +168,11 @@ public sealed class HtmlDiffReportWriter : DiffReportWriterBase
         }
         catch (IOException ex)
         {
-            CleanupPartialOutput(result.TargetPath);
-            throw new ReportWriteException($"Failed to write HTML report to {result.TargetPath ?? "unknown"}", ex, result.TargetPath);
+            throw new ReportWriteException("Failed to write HTML report.", ex);
         }
         catch (UnauthorizedAccessException ex)
         {
-            CleanupPartialOutput(result.TargetPath);
-            throw new ReportWriteException($"Failed to write HTML report to {result.TargetPath ?? "unknown"}", ex, result.TargetPath);
+            throw new ReportWriteException("Failed to write HTML report.", ex);
         }
     }
 
@@ -197,26 +195,12 @@ public sealed class HtmlDiffReportWriter : DiffReportWriterBase
             .Replace("\t", "&nbsp;&nbsp;&nbsp;&nbsp;");
     }
 
-    private static void CleanupPartialOutput(string? targetPath)
-    {
-        if (!string.IsNullOrEmpty(targetPath) && File.Exists(targetPath))
-        {
-            try
-            {
-                File.Delete(targetPath);
-            }
-            catch
-            {
-                // Ignore cleanup failures to avoid masking the original exception
-            }
-        }
-    }
 }
 
 internal sealed class ReportWriteException : Exception
 {
-    public string TargetPath { get; }
-
-    public ReportWriteException(string message, Exception inner, string targetPath)
-        : base(message, inner) => TargetPath = targetPath;
+    public ReportWriteException(string message, Exception inner)
+        : base(message, inner)
+    {
+    }
 }
