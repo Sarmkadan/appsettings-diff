@@ -573,28 +573,21 @@ public class ConfigDiffer
         if (DetectJsonType(value1) == "boolean" && DetectJsonType(value2) == "boolean")
             return TimingSafeComparer.FixedTimeEquals(value1.ToLowerInvariant(), value2.ToLowerInvariant());
 
-        var comparison = options.CaseSensitiveKeys
-            ? StringComparison.Ordinal
-            : StringComparison.OrdinalIgnoreCase;
-
         if (!options.UnorderedArrays)
-            return TimingSafeComparer.FixedTimeEquals(value1, value2, comparison);
+            return TimingSafeComparer.FixedTimeEquals(value1, value2, StringComparison.Ordinal);
 
-        return AreUnorderedArrayValuesEqual(value1, value2, comparison);
+        return AreUnorderedArrayValuesEqual(value1, value2);
     }
 
-    private static bool AreUnorderedArrayValuesEqual(
-        string value1,
-        string value2,
-        StringComparison comparison)
+    private static bool AreUnorderedArrayValuesEqual(string value1, string value2)
     {
         if (!IsArrayValue(value1) || !IsArrayValue(value2))
-            return TimingSafeComparer.FixedTimeEquals(value1, value2, comparison);
+            return TimingSafeComparer.FixedTimeEquals(value1, value2, StringComparison.Ordinal);
 
         var arrayKey1 = ExtractArrayKey(value1);
         var arrayKey2 = ExtractArrayKey(value2);
-        if (!string.Equals(arrayKey1, arrayKey2, comparison))
-            return TimingSafeComparer.FixedTimeEquals(value1, value2, comparison);
+        if (!string.Equals(arrayKey1, arrayKey2, StringComparison.Ordinal))
+            return TimingSafeComparer.FixedTimeEquals(value1, value2, StringComparison.Ordinal);
 
         return ExtractArrayValues(value1).SetEquals(ExtractArrayValues(value2));
     }
@@ -706,7 +699,7 @@ public class ConfigDiffer
         int capacity = 1;
         foreach (char c in arrayText) { if (c == '\n') capacity++; }
 
-        var values = new HashSet<string>(capacity, StringComparer.OrdinalIgnoreCase);
+        var values = new HashSet<string>(capacity, StringComparer.Ordinal);
 
         // Split by newlines to get individual array elements
         var lines = arrayText.Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
