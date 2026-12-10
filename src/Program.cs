@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.CommandLine;
-using System.CommandLine.Invocation;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -228,7 +227,7 @@ public static class Program
                     Console.Error.WriteLine("Error: --dir option is required for directory mode.");
                     return ExitError;
                 }
-                return RunDirectoryDiff(parsedArgs.Dir, parsedArgs.Envs, ToOutputOptions(parsedArgs));
+                return Execute(() => RunDirectoryDiff(parsedArgs.Dir, parsedArgs.Envs, ToOutputOptions(parsedArgs)));
             }
             else
             {
@@ -237,7 +236,7 @@ public static class Program
                     Console.Error.WriteLine("Error: Base and target files are required.");
                     return ExitError;
                 }
-                return RunFileDiff(parsedArgs.BaseFile, parsedArgs.TargetFile, ToOutputOptions(parsedArgs));
+                return Execute(() => RunFileDiff(parsedArgs.BaseFile, parsedArgs.TargetFile, ToOutputOptions(parsedArgs)));
             }
         }
         else
@@ -248,7 +247,7 @@ public static class Program
     }
 
     private static OutputOptions ToOutputOptions(ParsedArgs args) => new(
-        Format: args.Format,
+        Format: string.IsNullOrWhiteSpace(args.Format) ? DefaultFormat : args.Format,
         ShowSecrets: args.ShowSecrets,
         MaskSensitive: args.MaskSensitive,
         IgnorePatterns: args.IgnorePatterns,
@@ -316,10 +315,9 @@ public static class Program
     /// <summary>
     /// Executes the specified action and handles expected exceptions by printing error messages to the error console.
     /// </summary>
-    /// <param name="context">The <see cref="InvocationContext"/> for the current command invocation.</param>
     /// <param name="action">The action to execute, which should return an exit code.</param>
-    /// <returns>The exit code returned by the action, or <see cref="ExitError"/> if an exception occurred.</returns>
-    private static int Execute(InvocationContext context, Func<int> action)
+    /// <returns>The exit code returned by the action, or <see cref="ExitError"/> if an expected exception occurred.</returns>
+    private static int Execute(Func<int> action)
     {
         try
         {
@@ -327,9 +325,9 @@ public static class Program
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException
             or NotSupportedException or InvalidOperationException
-            or System.Text.Json.JsonException or ArgumentException)
+            or InvalidDataException or System.Text.Json.JsonException or ArgumentException)
         {
-            context.Console.Error.Write($"Error: {ex.Message}{Environment.NewLine}");
+            Console.Error.Write($"Error: {ex.Message}{Environment.NewLine}");
             return ExitError;
         }
     }
