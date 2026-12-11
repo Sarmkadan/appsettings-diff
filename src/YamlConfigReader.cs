@@ -211,10 +211,16 @@ namespace AppsettingsDiff
             if (value[0] is '&' or '*' or '|' or '>')
                 throw new NotSupportedException("Anchors, aliases and block scalars are not supported");
 
-            if (value.Length >= 2 &&
-                ((value[0] == '"' && value[^1] == '"') || (value[0] == '\'' && value[^1] == '\'')))
+            if (value[0] is '"' or '\'')
             {
-                return value[1..^1];
+                // A quoted scalar ends at its closing quote; only whitespace and a comment may follow it.
+                int closingIndex = FindClosingQuote(value);
+                if (closingIndex > 0)
+                {
+                    string rest = value[(closingIndex + 1)..].TrimStart();
+                    if (rest.Length == 0 || rest[0] == '#')
+                        return value[1..closingIndex];
+                }
             }
 
             int commentIndex = value.IndexOf(" #", StringComparison.Ordinal);
@@ -222,6 +228,25 @@ namespace AppsettingsDiff
                 value = value[..commentIndex].TrimEnd();
 
             return value;
+        }
+
+        /// <summary>
+        /// Finds the quote that closes the scalar opened by the first character of a value.
+        /// Backslash escapes are honoured inside double quotes.
+        /// </summary>
+        /// <param name="value">The raw scalar value, starting with a quote character.</param>
+        /// <returns>The index of the closing quote, or -1 if the quote is never closed.</returns>
+        private static int FindClosingQuote(string value)
+        {
+            char quote = value[0];
+            for (int i = 1; i < value.Length; i++)
+            {
+                if (quote == '"' && value[i] == '\\')
+                    i++;
+                else if (value[i] == quote)
+                    return i;
+            }
+            return -1;
         }
 
         /// <summary>
