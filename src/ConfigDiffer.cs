@@ -354,6 +354,7 @@ public class ConfigDiffer
         var ignoreSet = CreateIgnoreSet(ignoreKeys, options.IgnorePaths);
         result.IgnoredCount = CompareBaselineKeys(baseline, target, result, ignoreSet, options, cancellationToken);
         result.IgnoredCount += CompareTargetKeys(baseline, target, result, ignoreSet, options, cancellationToken);
+        CompareCollapsedKeys(baseline, target, result, ignoreSet, options, cancellationToken);
         return result;
     }
 
@@ -394,6 +395,9 @@ public class ConfigDiffer
         {
             cancellationToken.ThrowIfCancellationRequested();
             string key = kvp.Key;
+            if (GetDepthLimitedAncestor(key, options.MaxDepth) != null)
+                continue;
+
             if (ShouldSkipKey(key, ignoreSet, options))
             {
                 ignoredCount++;
@@ -426,15 +430,6 @@ public class ConfigDiffer
         }
 
         string targetValue = target.GetValue(key);
-        if (ExceedsMaxDepth(key, options.MaxDepth))
-        {
-            if (AreValuesEqualAsBlobs(value, targetValue))
-                return true;
-
-            result.Entries.Add(CreateEntry(DiffKind.Changed, key, value, targetValue));
-            return false;
-        }
-
         if (HasDifferentTypes(value, targetValue))
         {
             result.Entries.Add(new DiffEntry
@@ -470,6 +465,9 @@ public class ConfigDiffer
         {
             cancellationToken.ThrowIfCancellationRequested();
             string key = kvp.Key;
+            if (GetDepthLimitedAncestor(key, options.MaxDepth) != null)
+                continue;
+
             if (ShouldSkipKey(key, ignoreSet, options))
             {
                 ignoredCount++;
@@ -502,45 +500,164 @@ public class ConfigDiffer
     }
 
     /// <summary>
-    /// Determines if a key path exceeds the maximum depth.
+    /// Compares the keys deeper than the maximum depth, collapsing each ancestor at that depth into a single entry.
     /// </summary>
-    /// <param name="key">The configuration key path.</param>
-    /// <param name="maxDepth">The maximum allowed depth (<c>null</c> or <c>0</c> means no limit).</param>
-    /// <returns><c>true</c> if the key path exceeds the maximum depth; otherwise <c>false</c>.</returns>
-    private static bool ExceedsMaxDepth(string key, int? maxDepth)
+    private void CompareCollapsedKeys(
+        FlatConfig baseline,
+        FlatConfig target,
+        DiffResult result,
+        HashSet<string> ignoreSet,
+        ConfigDiffOptions options,
+        CancellationToken cancellationToken)
     {
-        if (maxDepth == null || maxDepth <= 0)
-            return false;
+        if (options.MaxDepth is not > 0)
+            return;
 
-        // Count the number of colons in the key path
-        // Each colon represents a level of nesting (e.g., "Section:Subsection:Key" has depth 2)
-        int depth = 0;
-        foreach (char c in key)
+        var groups = new Dictionary<string, CollapsedGroup>(StringComparer.Ordinal);
+        foreach (var kvp in baseline.Values)
         {
-            if (c == ':')
+            cancellationToken.ThrowIfCancellationRequested();
+            var ancestor = GetDepthLimitedAncestor(kvp.Key, options.MaxDepth);
+            if (ancestor == null)
+                continue;
+
+            if (ShouldSkipKey(kvp.Key, ignoreSet, options))
             {
-                depth++;
+                result.IgnoredCount++;
+                continue;
+            }
+
+            if (!groups.TryGetValue(ancestor, out var group))
+                groups[ancestor] = group = new CollapsedGroup();
+            group.Baseline[kvp.Key] = kvp.Value;
+        }
+
+        foreach (var kvp in target.Values)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var ancestor = GetDepthLimitedAncestor(kvp.Key, options.MaxDepth);
+            if (ancestor == null)
+                continue;
+
+            if (ShouldSkipKey(kvp.Key, ignoreSet, options))
+            {
+                result.IgnoredCount++;
+                continue;
+            }
+
+            if (!groups.TryGetValue(ancestor, out var group))
+                groups[ancestor] = group = new CollapsedGroup();
+            group.Target[kvp.Key] = kvp.Value;
+        }
+
+        foreach (var (ancestor, group) in groups)
+        {
+            if (group.Target.Count == 0)
+            {
+                result.Entries.Add(CreateCollapsedEntry(DiffKind.Removed, ancestor, group, oldCount: group.Baseline.Count));
+            }
+            else if (group.Baseline.Count == 0)
+            {
+                result.Entries.Add(CreateCollapsedEntry(DiffKind.Added, ancestor, group, newCount: group.Target.Count));
+            }
+            else if (AreDescendantsEqual(group, options))
+            {
+                result.UnchangedCount++;
+            }
+            else
+            {
+                result.Entries.Add(CreateCollapsedEntry(
+                    DiffKind.Changed, ancestor, group,
+                    oldCount: group.Baseline.Count, newCount: group.Target.Count));
             }
         }
-        return depth >= maxDepth;
+    }
+
+    private bool AreDescendantsEqual(CollapsedGroup group, ConfigDiffOptions options)
+    {
+        if (group.Baseline.Count != group.Target.Count)
+            return false;
+
+        foreach (var kvp in group.Baseline)
+        {
+            if (!group.Target.TryGetValue(kvp.Key, out var targetValue) ||
+                !AreValuesEqual(kvp.Value, targetValue, options))
+                return false;
+        }
+
+        return true;
+    }
+
+    private DiffEntry CreateCollapsedEntry(
+        DiffKind kind,
+        string ancestor,
+        CollapsedGroup group,
+        int? oldCount = null,
+        int? newCount = null)
+    {
+        bool isSensitive = _detector.IsSensitive(ancestor)
+            || group.Baseline.Keys.Any(k => _detector.IsSensitive(k))
+            || group.Target.Keys.Any(k => _detector.IsSensitive(k));
+
+        return new DiffEntry
+        {
+            Kind = kind,
+            Key = ancestor,
+            OldValue = oldCount.HasValue ? $"<{oldCount.Value} keys>" : null,
+            NewValue = newCount.HasValue ? $"<{newCount.Value} keys>" : null,
+            IsSensitive = isSensitive
+        };
     }
 
     /// <summary>
-    /// Compares two configuration values as opaque blobs when they exceed max depth.
+    /// Returns the ancestor of <paramref name="key"/> made of its first <paramref name="maxDepth"/> segments,
+    /// or <c>null</c> when the key has no more segments than that (or no depth limit applies).
+    /// Segments are separated by <c>:</c> or <c>.</c>; each array index (<c>[n]</c>) is a segment of its own.
     /// </summary>
-    /// <param name="value1">The baseline value.</param>
-    /// <param name="value2">The target value.</param>
-    /// <returns><c>true</c> if the values are equal as opaque blobs; otherwise <c>false</c>.</returns>
-    private static bool AreValuesEqualAsBlobs(string? value1, string? value2)
+    /// <param name="key">The configuration key path.</param>
+    /// <param name="maxDepth">The maximum allowed depth (<c>null</c> or <c>0</c> means no limit).</param>
+    /// <returns>The collapsed ancestor key, or <c>null</c> if the key is within the limit.</returns>
+    private static string? GetDepthLimitedAncestor(string key, int? maxDepth)
     {
-        // If either value is null, use standard comparison
-        if (value1 == null || value2 == null)
+        if (maxDepth is not > 0)
+            return null;
+
+        int segments = 0;
+        bool inSegment = false;
+        for (int i = 0; i < key.Length; i++)
         {
-            return value1 == value2;
+            char c = key[i];
+            if (c == ':' || c == '.')
+            {
+                inSegment = false;
+                continue;
+            }
+
+            if (c == '[' || !inSegment)
+            {
+                segments++;
+                if (segments > maxDepth.Value)
+                {
+                    int end = i;
+                    if (end > 0 && (key[end - 1] == ':' || key[end - 1] == '.'))
+                        end--;
+                    return key[..end];
+                }
+
+                inSegment = true;
+            }
         }
 
-        // For blobs, we use Ordinal comparison
-        return TimingSafeComparer.FixedTimeEquals(value1, value2, StringComparison.Ordinal);
+        return null;
+    }
+
+    /// <summary>
+    /// Descendant key/value pairs of one collapsed ancestor, split by configuration side.
+    /// </summary>
+    private sealed class CollapsedGroup
+    {
+        public Dictionary<string, string> Baseline { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, string> Target { get; } = new(StringComparer.Ordinal);
     }
 
     private static bool ShouldIgnore(string key, HashSet<string> ignoreSet, bool caseSensitive)
