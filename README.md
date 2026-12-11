@@ -243,7 +243,7 @@ With the sample input, `ConnectionStrings.Default` appears as `*** → ***`, and
 ### Notes
 
 - `HtmlDiffReportWriter` decides masking from `DiffEntry.IsSensitive`, which `ConfigDiffer` sets from its detector. The writer's own detector argument is not consulted when rendering HTML. Pass the same detector to both so the flags and the writer's configuration stay consistent.
-- `EnvVarOverlay` keeps `__` as `:`, while `JsonConfigReader` flattens keys with `.`. Map `__` to `.` before overlaying, as the example does. Otherwise an override creates a new `Features:Beta` key instead of replacing `Features.Beta`.
+- `EnvVarOverlay` keeps `__` as `:`, while `JsonConfigReader` flattens keys with `.` by default. Either read with `ReadJsonConfig(path, JsonKeyStyle.AspNet)` (or `ReadAsync(path, JsonKeyStyle.AspNet)`), which produces `:` keys and index segments such as `Items:0:Name` so overrides replace existing keys directly, or keep the default dotted keys and map `__` to `.` before overlaying, as the example does. Otherwise an override creates a new `Features:Beta` key instead of replacing `Features.Beta`. `AspNet` style throws `FormatException` for property names that contain `:`.
 
 ### CLI equivalent
 
