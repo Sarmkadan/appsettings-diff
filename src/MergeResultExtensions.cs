@@ -138,7 +138,11 @@ public static class MergeResultExtensions
     /// <returns>The number of keys in the merged configuration.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="result"/> is <see langword="null"/>.</exception>
     public static int Count(this MergeResult result)
-        => result.Merged.Count;
+    {
+        ArgumentNullException.ThrowIfNull(result);
+
+        return result.Merged.Count;
+    }
 
     /// <summary>
     /// Gets an enumerable of all keys in the merged configuration.
@@ -147,7 +151,11 @@ public static class MergeResultExtensions
     /// <returns>An enumerable of all keys in the merged configuration.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="result"/> is <see langword="null"/>.</exception>
     public static IEnumerable<string> GetKeys(this MergeResult result)
-        => result.Merged.Keys;
+    {
+        ArgumentNullException.ThrowIfNull(result);
+
+        return result.Merged.Keys;
+    }
 
     /// <summary>
     /// Attempts to get the merged value for the specified key.
@@ -173,7 +181,11 @@ public static class MergeResultExtensions
     /// <returns>A read-only list of all conflicts encountered during the merge.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="result"/> is <see langword="null"/>.</exception>
     public static IReadOnlyList<MergeConflict> GetConflicts(this MergeResult result)
-        => result.Conflicts;
+    {
+        ArgumentNullException.ThrowIfNull(result);
+
+        return result.Conflicts;
+    }
 
     /// <summary>
     /// Determines whether the merge result has any conflicts.
@@ -182,7 +194,11 @@ public static class MergeResultExtensions
     /// <returns><see langword="true"/> if the merge result has one or more conflicts; otherwise, <see langword="false"/>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="result"/> is <see langword="null"/>.</exception>
     public static bool HasConflicts(this MergeResult result)
-        => result.Conflicts.Count > 0;
+    {
+        ArgumentNullException.ThrowIfNull(result);
+
+        return result.Conflicts.Count > 0;
+    }
 
     /// <summary>
     /// Gets the first conflict with the specified key, if any.
@@ -207,5 +223,9 @@ public static class MergeResultExtensions
     /// <returns>A read-only list of all keys that have conflicts.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="result"/> is <see langword="null"/>.</exception>
     public static IReadOnlyList<string> GetConflictedKeys(this MergeResult result)
-        => result.Conflicts.Select(c => c.Key).ToList().AsReadOnly();
+    {
+        ArgumentNullException.ThrowIfNull(result);
+
+        return result.Conflicts.Select(c => c.Key).ToList().AsReadOnly();
+    }
 }
