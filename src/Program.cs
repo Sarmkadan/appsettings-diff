@@ -570,7 +570,7 @@ public static class Program
 
         if (extension.Equals(".env", StringComparison.OrdinalIgnoreCase))
         {
-            return DotEnvReader.ReadFile(path);
+            return MapDotEnvKeys(DotEnvReader.ReadFile(path));
         }
 
         var configuration = new ConfigurationBuilder()
@@ -592,6 +592,29 @@ public static class Program
         {
             (configuration as IDisposable)?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Maps .env variable names to ASP.NET-style configuration keys (<c>Logging__LogLevel__Default</c>
+    /// becomes <c>Logging:LogLevel:Default</c>), so they line up with keys read from JSON and YAML.
+    /// </summary>
+    /// <remarks>
+    /// Uses a plain <c>__</c> to <c>:</c> replacement, as the .NET environment-variable provider does,
+    /// rather than <see cref="EnvVarOverlay.Normalize"/>: that method strips the <c>ASPNETCORE_</c> and
+    /// <c>DOTNET_</c> prefixes (host settings, not application keys) and throws on names that a .env
+    /// file may contain, which would abort the whole diff. Lookups stay case-insensitive. When two names
+    /// map to the same key, the one enumerated last wins; enumeration follows first appearance in the file,
+    /// so a name repeated later in the file keeps its earlier position.
+    /// </remarks>
+    /// <param name="raw">Variable names and values as returned by <see cref="DotEnvReader.ReadFile"/>.</param>
+    /// <returns>A case-insensitive dictionary keyed by the mapped configuration keys.</returns>
+    private static Dictionary<string, string> MapDotEnvKeys(Dictionary<string, string> raw)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, value) in raw)
+            result[name.Replace("__", ":", StringComparison.Ordinal)] = value;
+
+        return result;
     }
 
     /// <summary>
